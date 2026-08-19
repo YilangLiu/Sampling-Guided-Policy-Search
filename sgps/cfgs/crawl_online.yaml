@@ -1,0 +1,105 @@
+# Task: trot up to an overhead barrier, lower the body, crawl beneath it,
+# rise and keep trotting (state fopg first, vision later).
+#
+# Scene: env.terrain "crawl" = the hurdle plant (torso collision box — the
+# lintel must not pass through the back) + an overhead lintel across the
+# track: underside z=0.30 at x in [1.85, 2.15], top z=0.70 (un-jumpable),
+# y half-extent 3.0 (no going around). Standing torso top is base ~0.30 +
+# 0.057, so the base must drop below ~0.24 to fit.
+#
+# The generator ingredient is the hurdle waypoint INVERTED: inside the
+# window the base height target drops to 0.20 (torso top 0.257 => ~4 cm
+# under the lintel). Foot-step targets do NOT follow a lowered base
+# (go2_online_ref clamps the offset at 0) — crawling keeps ground-
+# referenced footfalls, only the body drops.
+
+reference_path: null
+reference_loop: false
+max_episode_length: 720
+reference_video: go2_crawl_online_reference.mp4
+online_reference: true
+
+gen_overrides:
+  gait: trot
+  default_vx: 0.8
+  num_steps: 999
+  hsample: 16
+  hnode: 8
+  # World-frame velocity command (hurdle lesson: with body-frame tracking
+  # the sampler yaws away at the waypoint edge and runs parallel to the
+  # obstacle; world-frame makes "+x at 0.8" non-negotiable).
+  vel_frame: world
+  # Crouch window around the lintel (faces x 1.85/2.15; torso half-length
+  # 0.188): the torso overlaps the slab for base x in ~[1.66, 2.34], so the
+  # window starts/ends ~0.1 m outside that span. Target 0.20 = 4.3 cm of
+  # torso-top clearance; the hurdle lesson "don't over-ask the waypoint"
+  # applies in reverse — deeper crouches (0.16-0.17) stress the sampler's
+  # stance before the gap requires it (gap 0.30 only needs < 0.243).
+  height_waypoints: [[1.55, 2.45, 0.20]]
+  reward_scales:
+    gaits: 0.4
+    upright: 0.5
+    yaw: 0.3
+    vel: 1.5
+    ang_vel: 1.0
+    height: 1.0
+
+env_overrides:
+  env.terrain: crawl
+  Kp: 30.0
+  Kd: 0.65
+  ctrl_dt: 0.02
+  # Verified trot recipe (trot_online.yaml documents the rationale): the
+  # joint-space term holds the trot basin; the gallop-specific levers
+  # (feet_height 6, base_linvel 12) are not needed for a symmetric gait.
+  rewards.scales.joint_tracking: 6.0
+  pert_config.enable: false
+
+fopg_overrides:
+  actor_logstd_init: -2.0
+  num_evals: 26
+  max_epochs: 2000
+  reset_envs_per_block: true
+
+# REFERENCE (adopted first shot — the hurdle lesson chain applied up
+# front): references/go2_crawl_online_1000f.npz — sampler reward -0.135,
+# vx 0.743, dy -0.02, crouches to base z 0.171 (torso top 0.290 vs
+# underside 0.30), rises to 0.275, textbook trot both sides
+# (verify_crawl_ref PASS).
+#
+# STATE MILESTONE (adopted):
+#   logs/Go2SampleAPG-crawl_online-fopg-20260710-172840-state-r1/checkpoints/4096000
+# Single round from the BC warm start with terminate_on_deviation 0.6 +
+# rsi_noise_base_xy/yaw 0.05 from epoch zero (the hurdle campaign's
+# lessons pre-applied; no parking/regression detours needed). Sweep: the
+# last SIX checkpoints are all dual f0+f120 full-cruise. Battery
+# (crawl_noise_battery, frames 0-150 x 4 seeds, noise 0.05): cross
+# 24/24, full 24/24, cruise 24/24 — the best rate profile of any
+# milestone so far — crouching to base z 0.12-0.20 through the window.
+# Technique: the back BRUSHES the lintel underside by 1-8 mm
+# (soft-contact scrape; "clean < underside+3mm" 5/24) where the
+# reference clears by 1 cm, occasional deeper entry-corner clip;
+# post-barrier cruise rides 1-2 cm below reference height. Formal
+# gait_check: full survival, speed matched, ALL six trot pairs pass;
+# fails only the 0.25 joint-err gate (0.337, inflated by the crouch
+# segment's phase offset). Demo: crawl_state_clean_pass.mp4 in the run
+# dir. Same knife-edge caveat as hurdle: single rollouts (even
+# same-seed, different process) flip outcomes — battery rates are the
+# acceptance instrument.
+#
+# VISION MILESTONE (adopted — egocentric depth, the lintel in frame):
+#   logs/Go2SampleAPG-crawl_online-fopg-20260710-184001-vision-r1/checkpoints/4096000
+# Single round again: bc_trot_warmstart --vision --terrain=crawl (mse
+# 0.0059) -> vision-r1 fopg with the same dev-term + noise overrides +
+# {"vision": true}. Sweep: 13 of the last 14 checkpoints true-dual.
+# Battery (crawl_vision_probe): cross 24/24, full 23/24, cruise 23/24 —
+# rate parity with state — and the deep entry-corner clips are GONE
+# (worst top 0.308 vs state's 0.341): sight fixed the entry timing. The
+# steady 1-8 mm slide-brush persists in both modalities — sliding
+# contact under a slab is mechanically stable, so nothing pressures
+# extra margin (contrast the hurdle, where mid-flight clips destabilize
+# landings and the vision policy learned +2-3 cm clearance).
+# verify_crawl_ref on the f0 battery rollout: PASS — trot gates both
+# sides (+0.86/+0.66 pre, +0.84/+0.81 post), crouch 0.136, rises to
+# 0.276, 9.6 m at reference speed. Demo: crawl_vision_pass.mp4 in the
+# run dir.

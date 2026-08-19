@@ -1,0 +1,132 @@
+# Task: online-reference canter (state or vision fopg).
+#
+# Same recipe as trot_online; the gait is chosen in gen_overrides. Canter
+# gait tables ported from dial-mpc unitree_go2_env.py (upstream ships no
+# canter example yaml — only the tables): phases [FL 0.0, FR 0.33,
+# RL 0.33, RR 0.66] = left-lead canter (FR+RL diagonal pair), params
+# duty 0.4 / cadence 4.0 Hz / swing amplitude 0.06 m.
+
+reference_path: null
+reference_loop: false
+# Matches the trot_online 1000-frame recipe: RSI spreads starts over
+# [0, ref_len - 720).
+max_episode_length: 720
+reference_video: go2_canter_online_reference.mp4
+online_reference: true
+
+gen_overrides:
+  gait: canter
+  # Canter is a faster gait than the 0.8 m/s trot; 1.2 stays inside the
+  # generator's validation band (mean vx must be < 1.2; displacement-based
+  # mean is ~0.95x the target because of the 1 s ramp).
+  default_vx: 1.2
+  # 999 steps -> 1000 frames = 20 s at dt 0.02 (the trot recipe length).
+  num_steps: 999
+  # Node resolution for a 4 Hz gait: the default 6 nodes over 0.4 s gives
+  # only ~3 control nodes per 0.25 s canter cycle (trot at 2 Hz had ~6 per
+  # cycle). 9 nodes over 0.32 s restores trot-equivalent per-cycle
+  # resolution; 0.32 s still spans 1.3 cycles of lookahead.
+  hsample: 16
+  hnode: 8
+  # dial-mpc's tabled canter timing (duty 0.4 @ 4 Hz) was written for their
+  # torque-controlled plant; on the position-PD training plant (Kp 30) two
+  # generations locked into a 2 Hz subharmonic regardless of gait weight
+  # (stance 0.66-0.81 vs commanded 0.4). Command the canter at the rate the
+  # plant executes: same dial-mpc PHASES (the gait identity), 2 Hz, trot
+  # swing amplitude.
+  gait_params: [0.4, 2.0, 0.08]
+  # gaits 4x the trot default (0.1): with an achievable profile the swing
+  # timing should be binding, not advisory. vel 1.5: both v1/v2 crabbed
+  # sideways (dy -5.5/-8.5 m over 20 s); body-frame vy error lives in this
+  # term. (Whole dict: the runner replaces the reward_scales key, it does
+  # not merge.)
+  reward_scales:
+    gaits: 0.4
+    upright: 0.5
+    yaw: 0.3
+    vel: 1.5
+    ang_vel: 1.0
+    height: 1.0
+
+env_overrides:
+  # Same damped plant as trot_online (see that file for the rationale).
+  Kp: 30.0
+  Kd: 0.65
+  ctrl_dt: 0.02
+  # Asymmetric-gait recipe proven on gallop and confirmed here (state r1,
+  # 2026-07-11): joint_tracking 9 + feet_height 6 from BC directly. This
+  # alone gets 5/6 gait_check gates + 100% reference speed; the sixth
+  # (FL-RR, the lead-leg pair) needs the in-loop refine stage below.
+  rewards.scales.joint_tracking: 9.0
+  rewards.scales.feet_height: 6.0
+  pert_config.enable: false
+
+# Known-good trot_online trainer recipe as the starting point.
+fopg_overrides:
+  actor_logstd_init: -2.0
+  num_evals: 26
+  max_epochs: 2000
+  reset_envs_per_block: true
+
+# ---------------------------------------------------------------------------
+# STATE MILESTONE (2026-07-11):
+#   logs/...-20260711-125610-state-r4-refine-kt17-lr1e3/checkpoints/2129920
+#   canter_noise_battery (6 start frames x 4 seeds, rsi_noise 0.05):
+#   PASS 18/24, full 22/24, gates 18/24, vx 1.10 (103% of ref 1.067);
+#   deterministic gait_check PASS (all six pairs, FL-RR -0.34, joint err
+#   0.120, z 0.255). Failures benign: 4 hairline corr misses at exactly
+#   -0.20, 2 early falls from the f160 start only.
+#   Demo: demo_pass_2129920_f80s0.mp4 in the run dir.
+#
+# Pipeline that produced it (fresh runs from the v3 reference +
+# references/go2_canter_online_bc.warmstart; each 2000 epochs ~35 min):
+#   r1 jt9+fh6 from BC: 5/6 gates, vx 1.072 = 100% ref, joint err 0.110 —
+#     FAIL only on FL-RR (corr ~0). Diagnosis (per-foot cadence on the
+#     rollout): FL DOUBLE-TAPS — 53 touchdowns vs ~28 strides; the lead
+#     front leg chatters instead of one clean swing per cycle.
+#   r2 fh 6->9: FAIL same gate. Chatter redistributes (FL 53->38 taps but
+#     FR infected 0.054->0.246 jitter) — static shape pressure squeezes
+#     the balloon; stutter is an execution-consistency defect, not basin.
+#   r3 refine kt 20 @ actor_lr 2e-3: hot restart shove (eval reward -67%
+#     in one eval block) + keep-gate starvation (canter segments from
+#     churned states can't clear an absolute 20/step; acc died at eval 11)
+#     -> run collapsed. But the anchor MOVED FL-RR for the first time all
+#     campaign (transient -0.32 mid-churn) — right lever, wrong knobs.
+#   r4 refine kt 17 + actor_lr 1e-3 (restore r1@3768320): stable arc,
+#     acc pinned 1.00 throughout, +1.7-2.7 rew/step refined-segment gains,
+#     eval reward exceeds r1 (17.1k vs 16.2k). FL-RR crests through the
+#     gate at the MID-ANNEAL checkpoint (eval 13, bc_w 0.52): one eval
+#     earlier hovers at -0.15..-0.20, one later regressed to -0.06..-0.15.
+#     Same lesson as gallop: adopt mid-anneal, sweep neighbors.
+#
+# Restart-from-converged-policy rule (canter-specific, violent here):
+# halve actor_lr to 1e-3 — at the default 2e-3 the fresh linear LR
+# schedule knocks the policy out of its basin (r2/r3 lost ~70% of eval
+# reward in the first block; gallop restores never shoved like this).
+# Refine keep_threshold: ~76% of the converged per-step rate (r1 ran
+# ~22.4/step -> kt 17). kt 20 (~90%, the gallop ratio) starves the anchor.
+#
+# VISION MILESTONE (2026-07-11):
+#   logs/...-20260711-141716-vision-r1-graft/checkpoints/1966080
+#   canter_vision_probe battery (same gates/frames/seeds as state):
+#   PASS 10/24, full 24/24 (zero falls — better survival than state's
+#   22/24), gates 10/24, vx 1.10 (103% of ref); all failures hairline
+#   anti-phase misses at -0.15..-0.20 (FR-RR / FL-RL), nothing structural.
+#   Deterministic gait_check --vision: 5/6 gates, FL-RL -0.19 hairline
+#   (vx 1.068, joint err 0.128, FL-RR -0.28 holds) — knife-edge single,
+#   consistent with the battery profile; rates decide, per doctrine.
+#   Demo: demo_pass_vis1966080_f80s0.mp4 in the run dir.
+#   Recipe: graft state 2129920 into VisionActor proprio rows
+#   (graft_vision_warmstart.py -> references/go2_canter_online_vision.
+#   warmstart, exact equivalence at step 0), vision fopg with rsi_noise
+#   0.05 + actor_lr 1e-3 (the restart rule applies doubly to vision: no
+#   BC anchor exists to catch a shoved policy), refine OFF (zero-seeded
+#   refiner too weak in vision mode).
+#   Arc INVERTS gallop-vision: the graft inheritance is destroyed early
+#   (eval 1 -62%; ckpt 163840 dies, 327680 loses FL-FR) and the run
+#   REBUILDS — FL-RR crests mid-run at eval 12 (1966080; 2129920 already
+#   off-crest at 0/24, FR-RR ~0) while the tight late plateau (evals
+#   16-25, std ~400) consolidates a compressed-lead-offset canter (FL-RR
+#   -0.01..-0.13). Same moral as state r4: the crest is 1-2 evals wide —
+#   sweep the whole run, adopt mid-run, never trust the final checkpoint.
+# ---------------------------------------------------------------------------

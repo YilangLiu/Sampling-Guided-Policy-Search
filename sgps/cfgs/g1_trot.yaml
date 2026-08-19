@@ -1,0 +1,40 @@
+# Task: G1 humanoid trot — the flagship humanoid (Unitree G1, 29-DoF
+# restricted plant vendored from mujoco_playground) running the jog gait
+# at the G1-rescaled timing (duty 0.3, 1.7 Hz, 0.10 m — legs ~25%
+# shorter than H1's; ledger in g1_online_ref/g1_sample_apg docstrings).
+# The plant's per-class servo gains live in the XML (Kp/Kd null).
+#
+# Canonical 1000-frame reference (once, on a GPU node):
+#   JAX_ENABLE_X64=1 python sgps/utils/generate_g1_reference.py
+# then reuse via SGPS_REFERENCE_PATH=references/g1_trot_online_1000f.npz.
+
+robot: g1
+reference_path: null
+reference_loop: false
+max_episode_length: 720
+reference_video: g1_trot_online_reference.mp4
+online_reference: true
+
+gen_overrides:
+  gait: jog
+  default_vx: 0.8
+  num_steps: 999
+
+env_overrides:
+  ctrl_dt: 0.02
+  # Trot-recipe prior (validated across Go2 gaits and the H1 pipeline).
+  rewards.scales.joint_tracking: 9.0
+  rewards.scales.feet_height: 6.0
+  rewards.scales.base_linvel: 12.0
+  # Fall catcher (a humanoid on its side never trips the upside-down
+  # termination): reference pelvis 0.785, jog crouch dips ~0.6.
+  env.height_deficit_threshold: 0.30
+  env.rsi_noise_base_xy: 0.05
+  env.rsi_noise_base_yaw: 0.05
+  pert_config.enable: false
+
+fopg_overrides:
+  actor_logstd_init: -2.0
+  num_evals: 26
+  max_epochs: 2000
+  reset_envs_per_block: true

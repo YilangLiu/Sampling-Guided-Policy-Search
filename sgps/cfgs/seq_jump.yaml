@@ -1,0 +1,12 @@
+# Task: sequential jumping on the offline dial-sampled reference.
+#
+# The reference file is the *_pg.npz output of
+# sgps/utils/fix_reference_leg_order.py: the raw sampling rollout is
+# recorded in dial-mpc joint order (leg blocks FR,FL,RR,RL) and must be
+# permuted to playground order (FL,FR,RL,RR) before training on it.
+
+reference_path: references/go2_seqjump_sampling_ref_pg.npz
+reference_loop: false
+max_episode_length: 128
+reference_video: go2_seqjump_apg_reference.mp4
+env_overrides: {}

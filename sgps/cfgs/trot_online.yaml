@@ -1,0 +1,67 @@
+# Task: online-reference trot (the flagship recipe, state or vision fopg).
+#
+# Stage-1 online reference: the DIAL-MPC sampler runs at trainer startup on
+# the *training* model (go2_online_ref.py) instead of loading an offline
+# npz — no leg-order conversion, no loop wrap, dynamically feasible
+# reference by construction, and the executed expert actions are recorded
+# (the BC warm-start targets). Set SGPS_REFERENCE_PATH to reuse a
+# previously generated npz (e.g. references/go2_trot_online_1000f.npz);
+# SGPS_GENERATE_ONLY=1 stops after generation+validation.
+#
+# New gaits start here: copy this file (e.g. canter_online.yaml — the task
+# name is the filename), set gen_overrides gait/default_vx, tune from there.
+
+reference_path: null
+reference_loop: false
+# 720 (14.4 s) assumes a ~1000-frame generated reference (see
+# go2_online_ref: num_steps ~999 or SGPS_REFERENCE_PATH reuse); RSI then
+# spreads starts over [0, ref_len - 720). With the stock 481-frame
+# reference the runner clamps this to 480 anyway.
+max_episode_length: 720
+reference_video: go2_trot_online_reference.mp4
+online_reference: true
+
+# Overrides on go2_online_ref.default_gen_config() — this is where a task
+# picks its gait. Gait names come from go2_sampling._GAIT_PHASES:
+# stand/walk/trot/canter/gallop. Empty = the generator's trot defaults
+# (gait: trot, default_vx: 0.8, num_steps: 480). Example for a new gait:
+#   gen_overrides:
+#     gait: canter
+#     default_vx: 1.2
+#     num_steps: 999
+gen_overrides: {}
+
+# Dotted-path overrides on the Go2SampleAPG env config.
+env_overrides:
+  # Kd maps to dof_damping (base.py): 0.65 is the faithful dial-mpc plant
+  # (its yaml kd=0 was the manual-PD knob riding on XML damping 0.65). On
+  # the undamped Kd=0 plant the sampler finds a crouched trot (median base
+  # z 0.19 vs 0.30 target); damping restores the upright gait and
+  # better-conditions BPTT gradients.
+  Kp: 30.0
+  Kd: 0.65
+  ctrl_dt: 0.02
+  # Gait sequencing needs the direct joint-space term — the Cartesian
+  # reference_tracking reward is nearly blind to joint angles (a
+  # base-tracking shuffle scores ~identically), which is exactly the
+  # failure mode observed on the offline-trot runs. 6.0 (25% of the
+  # 24-point ceiling): at 3.0 a from-scratch run still parked in a
+  # pace-like basin; pair with the BC warm start
+  # (sgps/utils/bc_trot_warmstart.py + SGPS_FOPG_RESTORE) to start inside
+  # the trot basin and this term holds it there.
+  rewards.scales.joint_tracking: 6.0
+  # Imitation fidelity first: no mid-gait velocity kicks. Re-enable for a
+  # robustness fine-tune stage once the gait is clean.
+  pert_config.enable: false
+
+# Trainer overrides applied over params.fopg_config (the known-good recipe
+# from the 2026-07-05 runs). SGPS_FOPG_OVERRIDES still wins over these for
+# ad-hoc sweeps. For the vision pipeline add on the command line:
+#   SGPS_FOPG_OVERRIDES='{"vision": true}'
+fopg_overrides:
+  actor_logstd_init: -2.0
+  num_evals: 26
+  max_epochs: 2000
+  # Redraw RSI starts per eval block: with the default fixed autoreset
+  # tuples, a non-cyclic reference trains on only num_envs start states.
+  reset_envs_per_block: true

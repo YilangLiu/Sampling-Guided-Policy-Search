@@ -1,0 +1,118 @@
+# Task: online-reference gallop (state or vision fopg).
+#
+# Same recipe as canter_online; gait tables ported from dial-mpc
+# unitree_go2_env.py (upstream ships no gallop example yaml — only the
+# tables): phases [FL 0.0, FR 0.05, RL 0.4, RR 0.35] — a rotary gallop
+# (front pair lands nearly together, rear pair nearly together, half a
+# cycle apart) — tabled params duty 0.3 / cadence 3.5 Hz / amplitude 0.10.
+
+reference_path: null
+reference_loop: false
+max_episode_length: 720
+reference_video: go2_gallop_online_reference.mp4
+online_reference: true
+
+gen_overrides:
+  gait: gallop
+  # The generator's validation band caps mean vx at 1.2; a 1.75 Hz stride
+  # at 1.2 m/s is ~0.69 m per stride.
+  default_vx: 1.2
+  num_steps: 999
+  hsample: 16
+  hnode: 8
+  # Canter lesson applied up front: the tabled 3.5 Hz with 0.10 m swings
+  # needs ~2.2 m/s peak vertical foot speed — beyond what the position-PD
+  # plant (Kp 30) tracked even at the canter's 1.5 m/s demand (it locked
+  # into the half-rate subharmonic in two independent generations). Command
+  # the gallop at exactly half the tabled cadence with the tabled duty and
+  # amplitude: dial-mpc PHASES intact, timing the plant can execute.
+  gait_params: [0.3, 1.75, 0.10]
+  reward_scales:
+    gaits: 0.4
+    upright: 0.5
+    yaw: 0.3
+    vel: 1.5
+    ang_vel: 1.0
+    height: 1.0
+
+env_overrides:
+  Kp: 30.0
+  Kd: 0.65
+  ctrl_dt: 0.02
+  # Gallop-proven imitation recipe (state r1-r4 lineage, 2026-07-09). The
+  # asymmetric front-rear offset (rear 0.35 cyc behind front) is a basin the
+  # policy surrenders under trot-level pressure: at joint_tracking 6 the rear
+  # pair free-runs (~0.3%/stride precession, crosses wash to 0). feet_height
+  # is the phase lever — reference-indexed foot z punishes the precession
+  # every step (6.0 flipped FAIL->PASS). base_linvel is the speed lever: the
+  # position-kernel terms die exponentially once the base falls behind, so
+  # only body-frame velocity tracking keeps pulling; at 5.0 the phase-locked
+  # policy galloped in place (vx 0.27), 12.0 restored vx 0.93 of ref 1.09.
+  rewards.scales.joint_tracking: 9.0
+  rewards.scales.feet_height: 6.0
+  rewards.scales.base_linvel: 12.0
+  pert_config.enable: false
+
+fopg_overrides:
+  actor_logstd_init: -2.0
+  num_evals: 26
+  max_epochs: 2000
+  reset_envs_per_block: true
+
+# ---------------------------------------------------------------------------
+# CONSISTENCY MILESTONES (2026-07-11) — supersede the 2026-07-09 milestones
+# (state r4-lv12@3112960, vision-r1@3932160; those run dirs are deleted).
+#
+# The 07-09 milestones passed gait_check but the motion was not consistent:
+# stride-to-stride phase wander. Quantified with
+# sgps/utils/gallop_consistency.py (state; also `ref`/`battery`/`sweep`
+# CLIs) and sgps/utils/gallop_vision_probe.py (vision): per rollout —
+# cadence + jitter from front-pair rising edges, front->rear lag per stride
+# (median / sd / precession slope), 128-frame-windowed pair-corr MINIMA,
+# and 2-stride-windowed vx. CONSIST iff full survival, n_strides >= 10,
+# |lag_med - 0.414| <= 0.08, lag_sd <= 0.06, |drift| <= 0.3%/stride,
+# fcorr_min & rcorr_min >= 0.2, cadence within 15% of 1.72 Hz, vx >=
+# 0.75*ref and windowed vx_min >= 0.5*ref (ref vx 1.08; the reference
+# itself self-gates CONSIST). Acceptance is RATES over a 24-rollout battery
+# (start frames {0,40,80,120,160,200} x seeds 0-3, rsi_noise 0.05) —
+# deterministic singles are knife-edge (r6@819200 swept dual-CONSIST but
+# collapsed to 9/24 full in battery).
+#
+# STATE: ...-20260711-003918-state-r6-refine/checkpoints/491520
+#   battery: CONSIST 8/24, full 24/24, phase 12/24, speed 19/24, vx 0.82;
+#   lag_sd median ~0.05 (old milestone ~0.12), precession ~0, front corr
+#   min 0.45-0.81 in every rollout; all failures marginal.
+#   vs old r4@3112960: CONSIST 0/24 (fast at vx 0.94 but rear corr min to
+#   0.09, lag_sd ~0.12 vs ref 0.025, cad jitter to 0.26).
+#   Recipe: restore r4@3112960 + in-loop DIAL refinement (refine_enable,
+#   refine_keep_threshold 14 -> keep acc 1.00 throughout, refined segments
+#   +1.5-1.9 reward/step over policy) with aux BC annealed 1->0 over 26
+#   evals; adopt EARLY — eval 3 (bc_w 0.92, eval reward 10888 +- 449, the
+#   tightest variance of the run). Honest cost: vx 0.94 -> 0.82 (76% ref).
+#   Demo: demo_consist_491520_f40s2.mp4 (battery entry f40 s2, lag_sd 0.031).
+#
+# VISION: ...-20260711-025602-vision-r2-graft/checkpoints/327680
+#   battery: CONSIST 3/24, full 24/24, phase 5/24, speed 20/24, vx 1.01.
+#   vs old vision-r1@3932160: CONSIST 0/24, full 16/24 (8 falls), speed
+#   2/24, vx 0.75, lag_sd 0.24-0.35, cad jitter 0.4-1.0. Better on every
+#   axis, and faster than the state milestone (encoder not yet drifted).
+#   Recipe: graft state 491520 into VisionActor proprio rows
+#   (graft_vision_warmstart.py -> references/go2_gallop_online_vision.
+#   warmstart), vision fopg with rsi_noise 0.05, refine OFF (vision refiner
+#   zero-seeds -> anneals rarely clear the keep gate); adopt the EARLIEST
+#   checkpoint — the graft inheritance IS the peak: 983040 slid slow-tight
+#   (0/24, vx 0.79), 1146880 fast-jittery (1/24), later ckpts vx 1.05+ with
+#   front-pair corr min ~0.
+#   Demo: demo_consist_327680_f120s3.mp4 (battery entry f120 s3, lag_sd 0.038).
+#
+# Negative results (battery-measured):
+#   r5 terminate_on_deviation 0.4->0.6 + noise: f200 starts die in 13-30
+#     steps (untrainable) and lag settles at a wrong attractor (~0.60).
+#   r7 hotter refine (kt 16, aux_bc 2.0, base_linvel 14, from 491520):
+#     0 CONSIST rollouts anywhere; the high-reward ckpts are wobbly.
+#   r8 consolidation (actor_lr 5e-4 from 491520): slides slow-locked, f200
+#     deaths return. Moral: fopg training time trades speed<->pair-lock
+#     along a valley and never buys both; only in-loop DIAL refinement
+#     tightened between-pair timing (lag_sd 0.10+ -> 0.03-0.06), and the
+#     consistency lives in mid-anneal checkpoints (bc_w >= ~0.5).
+# ---------------------------------------------------------------------------

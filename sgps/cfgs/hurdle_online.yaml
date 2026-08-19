@@ -1,0 +1,108 @@
+# Task: gallop over a low hurdle (state fopg first, vision later).
+#
+# Scene: env.terrain "hurdle" = the standard gallop plant + a torso
+# collision box + a 0.10 m bar across the track at x = 2.0
+# (scene_mjx_sample_hurdle.xml). The gait recipe is gallop_online's
+# verified one; the only new ingredient is the generator height waypoint
+# (the crate campaign's "waypoint on the obstacle"): DIAL's ~0.3 s
+# lookahead cannot anticipate the bar, so a position-indexed height target
+# plans the jump exactly where the bar stands.
+
+reference_path: null
+reference_loop: false
+max_episode_length: 720
+reference_video: go2_hurdle_online_reference.mp4
+online_reference: true
+
+gen_overrides:
+  gait: gallop
+  default_vx: 1.2
+  num_steps: 999
+  hsample: 16
+  hnode: 8
+  # Plant-matched gallop timing (see gallop_online.yaml for the rationale).
+  gait_params: [0.3, 1.75, 0.10]
+  # World-frame velocity command: with dial-mpc's body-frame tracking the
+  # sampler yaws away at the waypoint edge and gallops parallel to the bar
+  # (v1 failure). World-frame makes "+x at 1.2" non-negotiable.
+  vel_frame: world
+  # Waypoint window around the bar (bar faces at x 1.97/2.03, top 0.10 m):
+  # base target rises 0.30 -> 0.38 and swing-foot targets rise by the same
+  # +0.08 inside x [1.75, 2.25] — swing apex target ~0.18 over the bar, and
+  # ground-level foot plants inside the window eat a mild gait penalty,
+  # pushing takeoff/landing to the window edges. Belly clearance is nearly
+  # free at this height (torso box bottom ~0.20 at the gallop's median z).
+  # Tuning note: 0.38 = adopted v2 (full-gallop crossing, front feet graze
+  # the bar top by ~5-9 mm — physics-consistent light clip); raising to
+  # 0.42 (v3) made the in-window stance penalty so hostile the sampler
+  # stumbled at the bar (pitch 0.74, vx 0.09). Don't over-ask the waypoint.
+  height_waypoints: [[1.75, 2.25, 0.38]]
+  reward_scales:
+    gaits: 0.4
+    upright: 0.5
+    yaw: 0.3
+    vel: 1.5
+    ang_vel: 1.0
+    height: 1.0
+
+env_overrides:
+  env.terrain: hurdle
+  Kp: 30.0
+  Kd: 0.65
+  ctrl_dt: 0.02
+  # Verified gallop recipe (gallop_online.yaml documents the levers).
+  rewards.scales.joint_tracking: 9.0
+  rewards.scales.feet_height: 6.0
+  rewards.scales.base_linvel: 12.0
+  pert_config.enable: false
+
+fopg_overrides:
+  actor_logstd_init: -2.0
+  num_evals: 26
+  max_epochs: 2000
+  reset_envs_per_block: true
+
+# STATE MILESTONE (adopted):
+#   logs/Go2SampleAPG-hurdle_online-fopg-20260710-014940-state-r3-launch/checkpoints/4096000
+# Restore-chain that produced it (each round via SGPS_ENV_OVERRIDES on top
+# of this file): r1 = plain fopg on ref v2 (parks straddling the bar);
+# r2 = +terminate_on_deviation 0.6 (parking dies, but attempts fall);
+# r3 = +rsi_max_frame 60 + rsi_noise_base_xy/yaw 0.05 (launch-window RSI:
+# every episode practices launch->jump->cruise; off-demo approaches enter
+# the distribution). Acceptance = rates under rsi noise 0.05 over frames
+# 0-50 x 4 seeds (deterministic single rollouts are numerically knife-edge):
+# cross 24/24, cruise>5m 12/24, contacts reference-grade (demo itself
+# grazes the bar by 3-9 mm); good rollouts clear CLEAN (all soles +2..12 cm,
+# belly +12 cm, cruise 10 m at 1.1 m/s) — see hurdle_state_clean_crossing.mp4
+# in the run dir. Residual defects: ~50% mid-cruise falls, rear-pair
+# footfall correlation ~+0.2 (launch over-practice).
+# NEGATIVE results (all restored from r3-final, all regressed, dirs may be
+# deleted): r4 full-window RSI erases the jump (launch/cruise seesaw);
+# r5 rsi_max 150 crosses 24/24 but VAULTS (rear feet bear load on the bar,
+# clean 0/24); r7/r8 rewards.scales.bar_clearance 10@margin.05 / 40@margin.02
+# both degrade survival without cleaning contact — the penalty spikes BPTT
+# gradients exactly at the contact-rich crossing frames. The bar_clearance
+# term stays in the env (default off) as an eval metric and for the vision
+# stage to revisit.
+#
+# VISION MILESTONE (adopted — the task's actual goal, the policy SEES the
+# bar via egocentric depth):
+#   logs/Go2SampleAPG-hurdle_online-fopg-20260710-140255-vision-r2-launch/checkpoints/3276800
+# Pipeline: bc_trot_warmstart --vision --terrain=hurdle (depth stacks
+# rendered on the hurdle scene; torso_collision needed margin="0" for the
+# MJX-Warp MULTICCD path) -> vision-r1 fopg (full RSI window + dev-term 0.6
+# + rsi noise 0.05: learns approach but cross-then-parks past the bar) ->
+# vision-r2 = restore r1-final + rsi_max_frame 60 (the state-r3 launch-window
+# recipe). r2 produced FOUR consecutive true-dual checkpoints — a stability
+# the blind state stage never reached. Battery of 3276800: cross 24/24,
+# CLEAN 14/24 (zero-contact crossings, clearance +1..+4 cm), full 21/24,
+# cruise>5m 19/24; standing launch f0 4/4 cross+cruise (3 clean). The
+# clearance the bar_clearance penalty could not force, depth input learned
+# for free. verify_hurdle_ref on the f0 rollout: PASS — all soles clear
+# (+0.5..+14 cm), belly +5 cm, pre- AND post-bar footfall pass the gallop
+# gates (rear pair +0.79 vs the state milestone's +0.20), 14.7 m at 1.13
+# m/s. Demo: hurdle_vision_clean_crossing.mp4 in the run dir. Residual:
+# a cross-then-park basin coexists at some starts (~5/24 battery draws,
+# park-in-contact would truncate under training's dev-term); the formal
+# gait_check FAILs when its single deterministic draw lands in that basin —
+# rates from the noise battery are the acceptance instrument.

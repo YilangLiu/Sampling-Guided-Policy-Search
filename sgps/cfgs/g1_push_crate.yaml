@@ -1,0 +1,54 @@
+# Task: G1 push crate — dial-mpc's unitree_h1_push_crate scaled to the
+# G1 (0.9 m / 18 kg slide-joint crate starting 0.35 m ahead; scene and
+# contact pairs in scene_mjx_g1_crate.xml, generator + reward port in
+# g1_crate_ref.py). The crate's slide DoF rides in qpos, so the
+# reference records the push and every tracking stage must reproduce it.
+
+robot: g1
+ref_generator: g1_crate_ref
+reference_path: null
+reference_loop: false
+# Adopted reference is 380 frames (C25 @ f380: 7.6 s quasi-static
+# creep-push, crate dx +0.24 m on the stock 18 kg/fric-25 crate);
+# episode 300 leaves RSI starts [0, 80).
+max_episode_length: 300
+reference_video: g1_push_crate_reference.mp4
+online_reference: true
+
+# Generation config lives in g1_crate_ref.default_gen_config() (the
+# adopted quasi-static creep-push recipe); no overrides needed.
+
+env_overrides:
+  ctrl_dt: 0.02
+  env.terrain: crate
+  # Trot-recipe prior; reference_tracking (all body positions, crate
+  # included) + joint_tracking (qpos incl. the crate slide) demand the
+  # push be reproduced on the reference's schedule.
+  rewards.scales.joint_tracking: 9.0
+  rewards.scales.feet_height: 6.0
+  rewards.scales.base_linvel: 12.0
+  # The push itself: dedicated crate-schedule term (see go2_sample_apg
+  # default_config — the generic tracking terms dilute the crate to
+  # nothing and base_linvel is toothless at quasi-static speeds, so
+  # without this a standing policy wins).
+  rewards.scales.crate_tracking: 12.0
+  env.height_deficit_threshold: 0.30
+  env.rsi_noise_base_xy: 0.05
+  env.rsi_noise_base_yaw: 0.05
+  # Action decoding MUST match generation exactly (ctrl = loc +
+  # scale*a; the recorded expert actions are BC targets): generation
+  # ran DEFAULT G1_ACTION_SCALE with the push-pose anchor
+  # (g1_crate_ref.G1_PUSH_ACTION_LOC — arms hold the crate-face push
+  # pose, legs/waist at trot midpoints). No action_scale override.
+  env.action_loc_override: [0.0, 0.0, 0.0, 0.785, 0.0, 0.0,
+                            0.0, 0.0, 0.0, 0.785, 0.0, 0.0,
+                            0.0, 0.0, 0.0,
+                            -0.6, 0.2, 0.0, 0.9, 0.0, 0.0, 0.0,
+                            -0.6, -0.2, 0.0, 0.9, 0.0, 0.0, 0.0]
+  pert_config.enable: false
+
+fopg_overrides:
+  actor_logstd_init: -2.0
+  num_evals: 26
+  max_epochs: 2000
+  reset_envs_per_block: true

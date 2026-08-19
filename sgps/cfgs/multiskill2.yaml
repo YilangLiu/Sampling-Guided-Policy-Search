@@ -1,0 +1,40 @@
+# Task: TWO-skill generalist — one policy for crawl + hurdle, conditioned
+# purely by the tracked reference member (MULTIGAIT_PLAN.md Phase 2b).
+# Same lane scene and unified recipe as the 4-skill task; the ensemble is
+# members: 0 crawl (y0, under the barrier), 1 hurdle (y+7, over the bar).
+# Both specialists are proven at this recipe (hurdle trains at exactly
+# these weights; the Phase-1 crawl pilot passed 24/24-clean at them), so
+# the mixture is the only untested variable.
+#
+# Warm start:
+#   python sgps/utils/bc_union_warmstart.py \
+#       references/go2_multiskill2_bc.warmstart \
+#       references/go2_crawl_online_1000f.npz \
+#       references/go2_hurdle_online_1000f.npz
+
+reference_path: references/go2_multiskill_2ref.npz
+reference_loop: false
+max_episode_length: 720
+reference_video: go2_multiskill2_reference.mp4
+
+env_overrides:
+  env.terrain: multiskill
+  Kp: 30.0
+  Kd: 0.65
+  ctrl_dt: 0.02
+  rewards.scales.joint_tracking: 9.0
+  rewards.scales.feet_height: 6.0
+  rewards.scales.base_linvel: 12.0
+  env.terminate_on_deviation: true
+  env.deviation_threshold: 0.6
+  env.rsi_noise_base_xy: 0.05
+  env.rsi_noise_base_yaw: 0.05
+  # crawl full window, hurdle launch window (D4).
+  env.rsi_max_frame_per_ref: [-1, 60]
+  pert_config.enable: false
+
+fopg_overrides:
+  actor_logstd_init: -2.0
+  num_evals: 26
+  max_epochs: 2000
+  reset_envs_per_block: true

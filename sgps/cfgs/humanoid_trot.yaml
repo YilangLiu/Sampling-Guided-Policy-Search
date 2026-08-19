@@ -1,0 +1,56 @@
+# Task: humanoid trot — the Unitree H1 running dial-mpc's "jog" gait
+# (2 Hz cadence, 0.3 duty, both feet half a cycle apart with a flight
+# phase: the biped analogue of the quadruped trot). The reference is
+# sampled by the online DIAL generator on the H1 position-PD plant
+# (sgps/envs/h1_online_ref.py; per-joint dial-mpc PD gains live in
+# h1_sample_apg.default_config, not here). vx starts at 1.0 m/s — the
+# torque-plant demo jogs at 2.0, but the PD plant may not track every
+# torque-plant timing (see the gait-tables note in go2_online_ref.py);
+# retune via gen_overrides, keeping the phase structure.
+#
+# Canonical 1000-frame reference (once, on a GPU node):
+#   JAX_ENABLE_X64=1 python sgps/utils/generate_h1_reference.py
+# then reuse via SGPS_REFERENCE_PATH=references/h1_trot_online_1000f.npz.
+
+robot: h1
+reference_path: null
+reference_loop: false
+max_episode_length: 720
+reference_video: h1_trot_online_reference.mp4
+online_reference: true
+
+gen_overrides:
+  gait: jog
+  default_vx: 1.0
+  num_steps: 999
+  # The validated jog timing for the PD plant (table cadence 2 Hz is
+  # speed-matched to the torque plant's 2 m/s; at 1 m/s the sampler runs
+  # away to the gait's natural speed). Recipe ledger in
+  # h1_online_ref.default_gen_config.
+  gait_params: [0.3, 1.5, 0.15]
+
+env_overrides:
+  ctrl_dt: 0.02
+  # Trot-recipe prior (validated across the Go2 gait family; the kernels
+  # are morphology-generic): joint sequencing, reference-indexed foot
+  # timing, and the forward pull.
+  rewards.scales.joint_tracking: 9.0
+  rewards.scales.feet_height: 6.0
+  rewards.scales.base_linvel: 12.0
+  # Fall catcher: a humanoid on its side is not "upside-down" (the only
+  # base termination), so without this a fallen H1 farms the alive bonus
+  # prone. Reference pelvis 0.98 with jog crouch dips to ~0.78 (deficit
+  # 0.20); a fall reads ~0.7+.
+  env.height_deficit_threshold: 0.35
+  # Tube-widening reset noise (the obstacle-recipe values): a biped's
+  # recovery envelope is narrow, so off-reference starts must be trained
+  # states; the acceptance battery draws starts from this distribution.
+  env.rsi_noise_base_xy: 0.05
+  env.rsi_noise_base_yaw: 0.05
+  pert_config.enable: false
+
+fopg_overrides:
+  actor_logstd_init: -2.0
+  num_evals: 26
+  max_epochs: 2000
+  reset_envs_per_block: true

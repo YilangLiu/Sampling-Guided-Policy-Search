@@ -1,0 +1,24 @@
+__pycache__/
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.DS_Store
+MUJOCO_LOG.TXT
+
+# Experiment outputs (generated locally, not tracked)
+logs/
+checkpoints/
+wandb/
+references/*
+!references/.gitkeep
+*.mp4
+*.npy
+
+# Editor / assistant local config
+.vscode/
+.claude/
+
+# SLURM job output
+slurm-*.out

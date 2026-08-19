@@ -1,0 +1,19 @@
+# Task: trot_online on the +-5 cm hfield (env.terrain: rough).
+#
+# Intended use: reuse the FLAT stage-1 reference via SGPS_REFERENCE_PATH as
+# a gait prior — the tracking tolerance absorbs terrain-scale deviations.
+# (Without a reuse path this would regenerate the reference by sampling ON
+# the rough model — a different, untested experiment.)
+
+reference_path: null
+reference_loop: false
+max_episode_length: 240
+reference_video: go2_trot_online_rough_reference.mp4
+online_reference: true
+gen_overrides: {}
+
+env_overrides:
+  Kp: 30.0
+  Kd: 0.65
+  ctrl_dt: 0.02
+  env.terrain: rough

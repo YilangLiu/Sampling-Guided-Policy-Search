@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sgps"
+version = "0.1.0"
+description = "Sampling-Guided Policy Search: zeroth-order MPC (DIAL-MPC) as an in-loop teacher for first-order policy gradients in differentiable simulation."
+requires-python = ">=3.10"
+dependencies = [
+    # Pinned to the upstream commit the extracted fork was based on
+    # (merge-base of the go2_single_hand_balancing branch): provides
+    # mjx_env / wrapper; the Go2 env stack itself is vendored in sgps.envs.
+    "playground @ git+https://github.com/google-deepmind/mujoco_playground@9c2dce4a3519cd4bb9d299bf28a6ef3f5086844b",
+    # dial-mpc (the zeroth-order teacher's models/config, commit 871c84f) is
+    # deliberately NOT a pip dependency: its setup.py packages only the
+    # top-level module, so a git pin installs an empty, broken package.
+    # The DIAL-faithful plant envs (Go2SeqJump/Go2Trot) need an
+    # editable source checkout instead — see README "Optional: dial-mpc".
+    # Everything else (training, evaluation, reference generation
+    # sampling) runs on vendored XMLs and does not need it.
+    # jax-cosmo imports pkg_resources at import time; setuptools 82 removed
+    # it (81 deprecates it loudly), so keep a pre-81 setuptools around until
+    # jax-cosmo drops the import.
+    "setuptools<81",
+    # The fopg vision mode uses mujoco's MJX-Warp batch renderer, whose
+    # generated glue imports warp._src.jax_experimental.ffi — a private path
+    # that warp-lang 1.14 moved. Verified working with 1.13.0 (mujoco 3.10).
+    "warp-lang>=1.11,<1.14",
+    "brax",
+    "mujoco",
+    "mujoco-mjx",
+    "jax-cosmo",
+    "optax",
+    "flax",
+    "ml-collections",
+    "etils[epath]",
+    "numpy",
+    "mediapy",
+    "tqdm",
+    "wandb",
+    "pyyaml",
+]
+
+[tool.setuptools.packages.find]
+include = ["sgps*"]
+
+[tool.setuptools.package-data]
+"sgps.envs" = ["xmls/*.xml", "xmls/assets/*"]
+"sgps.cfgs" = ["*.yaml"]
